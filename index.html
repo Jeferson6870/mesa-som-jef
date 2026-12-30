@@ -937,16 +937,23 @@
           const hint = bufFrames <= 512 ? 0.005 : bufFrames <= 1024 ? 0.012 : bufFrames <= 2048 ? 0.025 : bufFrames <= 4096 ? 0.05 : bufFrames <= 8192 ? 0.09 : 0.16;
           ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: hint });
           if (ctx.state === "suspended") await ctx.resume();
-          let split = null;
+         let split = null;
+        try {
           try {
             stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:{ideal:2} } });
-            const src = ctx.createMediaStreamSource(stream);
-            split = ctx.createChannelSplitter(2);
-            src.connect(split);
-          } catch (micErr) {
-            stream = null;
-            split = null;
+          } catch (_) {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           }
+          const src = ctx.createMediaStreamSource(stream);
+          split = ctx.createChannelSplitter(2);
+          src.connect(split);
+        } catch (micErr) {
+          stream = null;
+          split = null;
+          const errName = (micErr && micErr.name) ? micErr.name : "verifique permissão";
+          if (typeof toast === "function") toast("Áudio/Interface bloqueado: " + errName);
+          console.warn("getUserMedia falhou:", micErr);
+        }
 
           const rev = ctx.createConvolver(); rev.buffer = createImpulse(ctx);
           const revGain = ctx.createGain(); revGain.gain.value = 0.6; rev.connect(revGain);
@@ -982,7 +989,7 @@
           m1.connect(anaMaster); anaMaster.connect(ctx.destination);
           m2.connect(ctx.destination);
 
-          const chNodes = state.channels.map(ch=>{
+          const chNodes = state.channels.map((ch, i)=>{
             const gain = ctx.createGain();
             const hpf = ctx.createBiquadFilter(); hpf.type="highpass"; hpf.frequency.value=80;
             const low = ctx.createBiquadFilter(); low.type="lowshelf"; low.frequency.value=110;
@@ -999,12 +1006,14 @@
               window._ch6AudioEl = window._ch6AudioEl || new Audio();
               window._ch6AudioEl.crossOrigin = "anonymous";
               window._ch6AudioEl.loop = false;
-              if (!window._ch6MediaSrc) {
-                window._ch6MediaSrc = ctx.createMediaElementSource(window._ch6AudioEl);
-              }
-              window._ch6MediaSrc.connect(gain);
+              try {
+                if (!window._ch6MediaSrc) {
+                  window._ch6MediaSrc = ctx.createMediaElementSource(window._ch6AudioEl);
+                }
+                window._ch6MediaSrc.connect(gain);
+              } catch (_) {}
             } else {
-              if (split) { try { split.connect(gain, ch.source); } catch(_) {} }
+              if (split) { try { split.connect(gain, ch.source); } catch (_) {} }
             }
             gain.connect(hpf); hpf.connect(low); low.connect(mid); mid.connect(high); high.connect(comp); comp.connect(fader);
             fader.connect(ana); fader.connect(bus);
@@ -1012,7 +1021,6 @@
             fader.connect(dSend); dSend.connect(del);
             return {gain,hpf,low,mid,high,comp,fader,rSend,dSend,ana};
           });
-
           audioNodes = {chNodes, eqNodes, auxNodes, auxBus, m1, m2, anaMaster};
           state.audioOn = true;
           syncAudioAll();
